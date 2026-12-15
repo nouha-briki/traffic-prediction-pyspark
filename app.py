@@ -83,18 +83,20 @@ def categories():
     return sorted(raw["holiday"].unique()), {k: sorted(v) for k, v in weather.items()}
 
 
-def predict(row: dict):
+def predict_day(base: dict) -> pd.DataFrame:
+    """Prédit les 24 heures de la journée en un seul appel Spark."""
     from src.data_loader import TRAFFIC_SCHEMA
     from src.features import add_calendar_features
     from src.preprocessing import clean_traffic_data
     from pyspark.sql import functions as F
     spark, reg, cls = spark_and_models()
-    df = spark.createDataFrame([row], schema=TRAFFIC_SCHEMA)
+    rows = [{**base, "date_time": f"{base['date_time']} {h:02d}:00:00"} for h in range(24)]
+    df = spark.createDataFrame(rows, schema=TRAFFIC_SCHEMA)
     df = df.withColumn("event_time", F.to_timestamp("date_time", "yyyy-MM-dd HH:mm:ss"))
     prepared = add_calendar_features(clean_traffic_data(df))
     out = reg.transform(prepared).select(*prepared.columns, F.col("prediction").alias("predicted_volume"))
-    out = cls.transform(out).select("predicted_volume", "prediction").first()
-    return (None, None) if out is None else (out["predicted_volume"], int(out["prediction"]))
+    out = cls.transform(out).select("hour", "predicted_volume", "prediction").toPandas()
+    return out.astype({"hour": int, "prediction": int}).sort_values("hour").reset_index(drop=True)
 
 
 # ---------- En-tête ----------
@@ -103,37 +105,16 @@ st.markdown(f"""
 <div class="hero">
   <img src="data:image/svg+xml;base64,{hero}" alt="Illustration autoroute et ville"/>
   <div class="hero-text">
-    <h1>🚦 Prédiction du trafic I-94</h1>
-    <p>Volume horaire et niveau de congestion · Big Data avec Apache Spark</p>
-    <div><span class="chip">PySpark</span><span class="chip">Spark MLlib</span>
-    <span class="chip">Structured Streaming</span><span class="chip">48 177 observations</span></div>
+    <h1>🚦 Trafic I-94</h1>
+    <p>Anticipez les bouchons avant de prendre la route</p>
   </div>
 </div>""", unsafe_allow_html=True)
 
-reg_lags = load_json("regression_with_lags.json")
 reg_stream = load_json("regression_streaming_no_lags.json")
 cls_res = load_json("classification.json")
 
-k1, k2, k3, k4 = st.columns(4)
-card(k1, "Observations", "48 177", "oct. 2012 → sept. 2018")
-if reg_lags:
-    card(k2, "R² avec lags", f"{reg_lags['test']['r2']:.3f}", f"RMSE {reg_lags['test']['rmse']:.0f} véh/h")
-if reg_stream:
-    card(k3, "R² temps réel", f"{reg_stream['test']['r2']:.3f}", "modèle sans lags (streaming)")
-if cls_res:
-    card(k4, "Accuracy congestion", f"{cls_res['test']['accuracy']:.1%}", "4 classes · Random Forest")
-
 with st.sidebar:
-    st.markdown("### 🧭 Pipeline Big Data")
-    st.markdown("""
-1. **Ingestion** : Spark, schéma explicite
-2. **Nettoyage** : doublons, NA, bornes
-3. **Features** : calendrier, sin/cos, lags (Window)
-4. **MLlib** : Indexer → OHE → Assembler → Scaler → modèle
-5. **Split chronologique** 80/20
-6. **Streaming** : 41 fichiers, fenêtre 1 h, watermark 2 h
-""")
-    st.markdown("### 🎨 Niveaux de congestion")
+    st.markdown("### 🎨 Légende")
     if cls_res:
         t = cls_res["thresholds"]
         bounds = [f"< {t['faible_max']:.0f}", f"{t['faible_max']:.0f} – {t['modere_max']:.0f}",
@@ -142,7 +123,7 @@ with st.sidebar:
             st.markdown(f"{icon} **{name.capitalize()}** · {b} véh/h")
 
 tab_pred, tab_results, tab_stream, tab_eda = st.tabs(
-    ["🔮 Prédire", "📊 Résultats des modèles", "⚡ Streaming", "🔍 Exploration"])
+    ["🚗 Planifier mon trajet", "📊 Fiabilité", "⚡ Trafic en direct", "🔍 Tendances"])
 
 # ---------- Prédiction ----------
 with tab_pred:
@@ -152,7 +133,7 @@ with tab_pred:
         section("📅 Quand ?")
         c1, c2, c3 = st.columns(3)
         date = c1.date_input("Date", datetime(2018, 6, 15))
-        hour = c2.slider("Heure", 0, 23, 8)
+        hour = c2.slider("Heure de départ", 0, 23, 8)
         holiday = c3.selectbox("Jour férié", holidays, index=holidays.index("None"))
         section("🌦️ Quelle météo ?")
         c1, c2, c3 = st.columns(3)
@@ -163,74 +144,81 @@ with tab_pred:
         rain = c1.number_input("Pluie 1h (mm)", 0.0, 100.0, 0.0)
         snow = c2.number_input("Neige 1h (mm)", 0.0, 10.0, 0.0)
         clouds = c3.slider("Nuages (%)", 0, 100, 20)
-        go = st.button("🚀 Lancer la prédiction", type="primary", width="stretch")
+        go = st.button("🔎 Voir le trafic prévu", type="primary", width="stretch")
+    if go:
+        base = {"holiday": holiday, "temp": temp_c + 273.15, "rain_1h": rain, "snow_1h": snow,
+                "clouds_all": clouds, "weather_main": weather_main, "weather_description": weather_desc,
+                "date_time": f"{date:%Y-%m-%d}", "traffic_volume": 0}
+        with st.spinner("Calcul en cours…"):
+            st.session_state["day"] = predict_day(base)
+    day = st.session_state.get("day")
     with right:
-        section("🎯 Résultat")
-        if go:
-            row = {"holiday": holiday, "temp": temp_c + 273.15, "rain_1h": rain, "snow_1h": snow,
-                   "clouds_all": clouds, "weather_main": weather_main, "weather_description": weather_desc,
-                   "date_time": f"{date:%Y-%m-%d} {hour:02d}:00:00", "traffic_volume": 0}
-            with st.spinner("Calcul avec Spark (le premier appel démarre la JVM)…"):
-                volume, label = predict(row)
-            if volume is None:
-                st.error("Entrée rejetée par le nettoyage (valeurs hors bornes).")
-            else:
-                color = CLASS_COLORS[label]
-                st.markdown(f"""
+        section("🎯 Trafic prévu")
+        if day is not None and day.empty:
+            st.error("Valeurs météo invalides, vérifiez la saisie.")
+        elif day is not None:
+            at = day[day["hour"] == hour].iloc[0]
+            volume, label = at["predicted_volume"], int(at["prediction"])
+            color = CLASS_COLORS[label]
+            st.markdown(f"""
 <div class="result" style="background: linear-gradient(135deg, {color}33, #131C2E); border: 1px solid {color}88;">
   <div class="label" style="color:#CBD5E1">Volume prédit</div>
   <div class="value">{volume:,.0f} <span style="font-size:1rem;font-weight:400">véhicules / heure</span></div>
   <div style="margin-top:.6rem"><span class="badge" style="background:{color}">{CLASS_ICONS[label]} {CLASSES[label].capitalize()}</span></div>
   <div style="color:#94A3B8;margin-top:.8rem;font-size:.9rem">{date:%A %d %B %Y} · {hour:02d}h00 · {weather_desc}</div>
 </div>""", unsafe_allow_html=True)
-                st.progress(min(volume / 7300, 1.0), text="Charge par rapport au maximum observé (~7 300 véh/h)")
+            st.progress(min(volume / 7300, 1.0), text="Charge de l'autoroute (max. ~7 300 véh/h)")
+            calm = day[day["hour"].between(6, 21)].nsmallest(1, "predicted_volume").iloc[0]
+            peak = day.nlargest(1, "predicted_volume").iloc[0]
+            a, b = st.columns(2)
+            card(a, "✅ Meilleure heure (6h–21h)", f"{int(calm['hour']):02d}h",
+                 f"{calm['predicted_volume']:,.0f} véh/h")
+            card(b, "⛔ Heure à éviter", f"{int(peak['hour']):02d}h", f"{peak['predicted_volume']:,.0f} véh/h")
         else:
-            st.markdown('<div class="card"><div class="sub">Choisis une date, une heure et une météo, '
-                        'puis clique sur <b>Lancer la prédiction</b>. Les modèles Spark sauvegardés '
-                        'calculent le volume et le niveau de congestion.</div></div>', unsafe_allow_html=True)
+            st.markdown('<div class="card"><div class="sub">Choisissez le jour, l\'heure de départ et la météo, '
+                        'puis cliquez sur <b>Voir le trafic prévu</b>.</div></div>', unsafe_allow_html=True)
+    if day is not None and not day.empty:
+        section("🕒 Toute la journée")
+        day["niveau"] = day["prediction"].map(dict(enumerate(CLASSES)))
+        bars = alt.Chart(day).mark_bar(cornerRadiusEnd=4).encode(
+            x=alt.X("hour:O", title="Heure"), y=alt.Y("predicted_volume:Q", title="véhicules / heure"),
+            color=alt.Color("niveau:N", scale=alt.Scale(domain=CLASSES, range=CLASS_COLORS), title=None),
+            opacity=alt.condition(alt.datum.hour == hour, alt.value(1), alt.value(0.55)),
+            tooltip=[alt.Tooltip("hour:O", title="Heure"), alt.Tooltip("predicted_volume:Q", format=",.0f", title="Volume"),
+                     alt.Tooltip("niveau:N", title="Niveau")])
+        st.altair_chart(bars.properties(height=280), width="stretch")
 
-# ---------- Résultats ----------
+# ---------- Fiabilité ----------
 with tab_results:
-    for res, title in [(reg_lags, "📈 Régression avec lags"), (reg_stream, "⚡ Régression sans lags (streaming)")]:
-        if not res:
-            continue
-        section(f"{title} · meilleur : {MODEL_NAMES.get(res['best_model'], res['best_model'])}")
-        t = res["test"]
-        a, b, c = st.columns(3)
-        card(a, "RMSE test", f"{t['rmse']:.1f}", "véhicules / heure")
-        card(b, "MAE test", f"{t['mae']:.1f}", "véhicules / heure")
-        card(c, "R² test", f"{t['r2']:.4f}", "variance expliquée")
-        val = pd.DataFrame(res["validation"]).T.reset_index(names="modèle")
-        val["modèle"] = val["modèle"].map(lambda m: MODEL_NAMES.get(m, m))
-        if "rmse" in val:
-            chart = alt.Chart(val).mark_bar(cornerRadiusEnd=6).encode(
-                x=alt.X("rmse:Q", title="RMSE validation (plus bas = meilleur)"),
-                y=alt.Y("modèle:N", sort="x", title=None),
-                color=alt.condition(alt.datum["modèle"] == MODEL_NAMES.get(res["best_model"]),
-                                    alt.value("#3B82F6"), alt.value("#334155")),
-                tooltip=list(val.columns)).properties(height=40 * len(val) + 20)
-            st.altair_chart(chart, width="stretch")
+    section("📊 Quelle confiance accorder aux prévisions ?")
+    a, b = st.columns(2)
+    if reg_stream:
+        card(a, "Écart moyen sur le volume", f"± {reg_stream['test']['mae']:.0f} véh/h",
+             "mesuré sur des jours jamais vus par le modèle")
     if cls_res:
-        section(f"🚦 Classification · meilleur : {MODEL_NAMES.get(cls_res['best_model'], cls_res['best_model'])}")
-        a, b = st.columns(2)
-        card(a, "Accuracy test", f"{cls_res['test']['accuracy']:.2%}")
-        card(b, "F1 test", f"{cls_res['test']['f1']:.2%}")
-        st.dataframe(pd.DataFrame(cls_res["per_class"]), width="stretch", hide_index=True)
+        card(b, "Niveau de congestion correct", f"{cls_res['test']['accuracy']:.0%} du temps",
+             "sur 4 niveaux : faible, modéré, élevé, congestionné")
+        per = pd.DataFrame(cls_res["per_class"])
+        if {"class", "precision", "recall"} <= set(per.columns):
+            per = per[["class", "precision", "recall"]].rename(columns={
+                "class": "Niveau", "precision": "Prévision juste quand annoncé", "recall": "Situations détectées"})
+            section("Par niveau")
+            st.dataframe(per.style.format({c: "{:.0%}" for c in per.columns[1:]}), width="stretch", hide_index=True)
 
 # ---------- Streaming ----------
 with tab_stream:
     files = sorted((RESULTS_DIR / "stream_predictions").glob("part-*.json"))
     if not files:
-        st.info("Aucune prédiction streaming. Lancez `python -m src.streaming_app --once`.")
+        st.info("Aucune donnée en direct pour le moment.")
     else:
         df = pd.concat(pd.read_json(f, lines=True) for f in files if f.stat().st_size)
         df["event_time"] = pd.to_datetime(df["event_time"], utc=True)
         df = df.sort_values("event_time")
         df["classe"] = df["predicted_congestion_class"].astype(int).map(dict(enumerate(CLASSES)))
         a, b, c = st.columns(3)
-        card(a, "Événements traités", f"{len(df):,}".replace(",", " "), "lignes reçues en flux")
-        card(b, "Fichiers du flux", f"{len(files)}", "micro-batches Spark")
-        card(c, "Erreur moyenne", f"{(df['traffic_volume'] - df['predicted_volume']).abs().mean():.0f}",
+        card(a, "Heures analysées", f"{len(df):,}".replace(",", " "), "mesures du capteur")
+        card(b, "Mises à jour reçues", f"{len(files)}", "lots de mesures")
+        card(c, "Écart moyen prévu / réel", f"{(df['traffic_volume'] - df['predicted_volume']).abs().mean():.0f}",
              "véhicules / heure")
         section("📉 Volume réel vs prédit")
         days = st.slider("Période affichée (jours)", 1, 60, 7)
@@ -249,7 +237,7 @@ with tab_stream:
             theta="n:Q", color=alt.Color("classe:N", sort=CLASSES,
                                          scale=alt.Scale(domain=CLASSES, range=CLASS_COLORS), title=None),
             tooltip=["classe", "n"]).properties(height=300), width="stretch")
-        with st.expander("Voir les données brutes du flux"):
+        with st.expander("Voir le détail"):
             st.dataframe(df, width="stretch", hide_index=True)
 
 # ---------- Exploration ----------
