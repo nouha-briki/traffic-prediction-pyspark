@@ -143,4 +143,4 @@ python -m pytest -q                         # tests
 
 ## Auteur
 
-Nouha Briki
+Nouha Briki Nouha Benkhlil
