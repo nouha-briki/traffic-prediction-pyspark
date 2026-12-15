@@ -1,7 +1,7 @@
 # Compréhension du code
 
 ## src/config.py
-- Rôle: chemins, graines, fraction de test et listes de variables.
+- Rôle: chemins (dont `BRONZE_DIR`, `SILVER_DIR`, `GOLD_DIR` de l'architecture Medallion), graines, fraction de test et listes de variables.
 - Entrée: emplacement du projet.
 - Sortie: constantes utilisées par tous les modules.
 - À expliquer: centralisation des paramètres et absence de chemins absolus aux données.
@@ -10,7 +10,12 @@
 - Rôle: session Spark, schéma explicite et chargement UCI.
 - Entrées: chemin CSV et nom d'application.
 - Sorties: DataFrame Spark.
-- Points: Java 11, Winutils Windows, schéma explicite, qualité des données.
+- Points: Java 11, Winutils Windows, schéma explicite, qualité des données, Spark UI activée sur le port 4040.
+
+## src/run_pipeline.py
+- Rôle: point d'entrée batch qui enchaîne les couches Medallion puis l'entraînement.
+- `write_layer`: écrit un DataFrame en Parquet puis le relit, pour que l'étape suivante parte du disque.
+- Flux: CSV -> Bronze (`bronze/traffic`) -> Silver (`silver/traffic`, nettoyé) -> Gold (`gold/traffic_features`, `gold/traffic_features_lags`) -> modèles, simulation du flux et `run_summary.json`.
 
 ## src/preprocessing.py
 - Rôle: doublons, valeurs aberrantes, valeurs manquantes et Kelvin vers Celsius.

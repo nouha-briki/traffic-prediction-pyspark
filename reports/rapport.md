@@ -8,7 +8,7 @@
 
 Ce projet prédit le volume horaire de trafic sur l’autoroute I-94, dans la zone Minneapolis–Saint Paul, et identifie le niveau de congestion. La solution s’appuie sur PySpark pour le traitement des données, Spark MLlib pour l’apprentissage et Spark Structured Streaming pour simuler une arrivée continue de nouvelles observations. Deux tâches sont réalisées : la régression de `traffic_volume` (véhicules/heure) et la classification de la congestion en quatre classes.
 
-Après contrôle qualité, le jeu de données contient 48 177 observations sans valeur manquante ni doublon exact. Une séparation chronologique est utilisée afin d’évaluer le modèle sur le futur, sans fuite d’information. La forêt aléatoire est le meilleur modèle. Avec les variables historiques, elle atteint un RMSE de **282,51 véhicules/heure**, un MAE de **179,27** et un R² de **0,9794**. Sans variables historiques, variante utilisable en streaming, elle atteint un RMSE de **527,40** et un R² de **0,9281**. La classification obtient une accuracy de **85,86 %** et un F1-score pondéré de **85,89 %**. Enfin, 41 micro-lots CSV sont traités par le pipeline de streaming et les prédictions sont écrites en JSON avec checkpoint.
+Après contrôle qualité, le jeu de données contient 48 177 observations sans valeur manquante ni doublon exact. Une séparation chronologique est utilisée afin d’évaluer le modèle sur le futur, sans fuite d’information. La forêt aléatoire est le meilleur modèle. Avec les variables historiques, elle atteint un RMSE de **282,51 véhicules/heure**, un MAE de **179,27** et un R² de **0,9794**. Sans variables historiques, variante utilisable en streaming, elle atteint un RMSE de **527,86** et un R² de **0,9280**. La classification obtient une accuracy de **85,76 %** et un F1-score pondéré de **85,81 %**. Enfin, 41 micro-lots CSV sont traités par le pipeline de streaming et les prédictions sont écrites en JSON avec checkpoint.
 
 **Mots-clés :** Big Data, PySpark, Spark MLlib, Structured Streaming, trafic, régression, classification.
 
@@ -57,13 +57,25 @@ Six figures sont générées dans `reports/figures/` : distribution du trafic, m
 L’architecture générale est :
 
 ```text
-CSV UCI → schéma Spark → nettoyage → variables calendrier / lags
+CSV UCI → Bronze (Parquet brut typé) → Silver (nettoyage)
+      → Gold (variables calendrier / lags)
       → split chronologique → entraînement Spark MLlib → modèles sauvegardés
       → simulation de fichiers → Structured Streaming → prédictions JSON
       → interface Streamlit
 ```
 
 Le projet utilise Python, PySpark 3.5.8, Pandas pour écrire les petits lots de simulation, Matplotlib/Seaborn pour l’exploration et Streamlit pour la consultation. Les transformations et prédictions principales sont faites par Spark.
+
+Les données suivent une **architecture Medallion**. Chaque couche est écrite en Parquet dans `data/processed/`, puis relue depuis le disque par l’étape suivante :
+
+| Couche | Dossier | Contenu | Utilisée par |
+|---|---|---|---|
+| Bronze | `bronze/traffic` | CSV chargé avec un schéma explicite, sans modification | couche Silver |
+| Silver | `silver/traffic` | données nettoyées : doublons, valeurs manquantes et valeurs impossibles retirés | exploration, couche Gold |
+| Gold | `gold/traffic_features` | variables calendrier et cycliques | régression sans lags, classification, simulation du flux |
+| Gold | `gold/traffic_features_lags` | retards 1 h, 24 h, 168 h et moyenne glissante | régression avec lags |
+
+Cette séparation rend chaque étape traçable et permet de repartir d’une couche sans recalculer les précédentes. L’exécution peut être suivie dans la Spark UI (`http://localhost:4040`).
 
 ### 3.1 Feature engineering
 
@@ -128,27 +140,27 @@ La variante streaming comporte 38 536 observations de développement et 9 641 de
 |---|---:|---:|---:|
 | Baseline moyenne | 2 012,42 | 1 770,98 | -0,0082 |
 | Régression linéaire | 959,26 | 711,62 | 0,7709 |
-| Arbre de décision | 396,28 | 241,73 | 0,9609 |
-| **Forêt aléatoire** | **382,45** | **233,90** | **0,9636** |
-| GBT | 386,62 | 243,36 | 0,9628 |
+| Arbre de décision | 395,63 | 241,15 | 0,9610 |
+| **Forêt aléatoire** | **381,50** | **233,23** | **0,9638** |
+| GBT | 381,95 | 240,38 | 0,9637 |
 
-La forêt aléatoire est également sélectionnée. Sur le test, elle atteint **RMSE = 527,40**, **MAE = 297,20** et **R² = 0,9281**. La dégradation par rapport à la version avec lags est attendue : les volumes antérieurs ne sont plus disponibles. Malgré cela, le modèle reste utile lorsque seules la météo et les variables calendaires sont connues au moment de la prédiction.
+La forêt aléatoire est également sélectionnée. Sur le test, elle atteint **RMSE = 527,86**, **MAE = 295,39** et **R² = 0,9280**. La dégradation par rapport à la version avec lags est attendue : les volumes antérieurs ne sont plus disponibles. Malgré cela, le modèle reste utile lorsque seules la météo et les variables calendaires sont connues au moment de la prédiction.
 
 ### 5.3 Classification de la congestion
 
 | Modèle | Accuracy validation | F1 pondéré validation |
 |---|---:|---:|
-| Régression logistique | 68,40 % | 67,21 % |
-| **Forêt aléatoire** | **88,36 %** | **88,29 %** |
+| Régression logistique | 68,37 % | 67,19 % |
+| **Forêt aléatoire** | **88,73 %** | **88,64 %** |
 
-Sur les 9 641 observations de test, la forêt aléatoire atteint **85,86 % d’accuracy** et **85,89 % de F1 pondéré**.
+Sur les 9 641 observations de test, la forêt aléatoire atteint **85,76 % d’accuracy** et **85,81 % de F1 pondéré**.
 
 | Classe | Support | Précision | Rappel | F1 |
 |---|---:|---:|---:|---:|
-| Faible | 2 338 | 97,16 % | 92,09 % | 94,55 % |
-| Modéré | 2 388 | 84,99 % | 86,52 % | 85,74 % |
-| Élevé | 2 490 | 79,63 % | 77,07 % | 78,33 % |
-| Congestionné | 2 425 | 82,82 % | 88,25 % | 85,45 % |
+| Faible | 2 342 | 97,35 % | 91,12 % | 94,13 % |
+| Modéré | 2 384 | 84,35 % | 86,58 % | 85,45 % |
+| Élevé | 2 490 | 79,49 % | 77,83 % | 78,65 % |
+| Congestionné | 2 425 | 83,15 % | 87,92 % | 85,47 % |
 
 La classe faible est la mieux reconnue. La classe élevée est la plus difficile : 203 cas sont prédits modérés et 368 congestionnés. Ces confusions entre classes adjacentes sont cohérentes avec une catégorisation par seuils numériques.
 
@@ -158,7 +170,7 @@ Le jeu de test chronologique est découpé en lots de 240 observations, soit **4
 
 ## 6. Reproductibilité et exécution
 
-Le code est modulaire : chargement (`data_loader.py`), nettoyage (`preprocessing.py`), variables (`features.py`), exploration (`eda.py`), entraînement (`train_regression.py`, `train_classification.py`), simulation (`simulate_stream.py`), streaming (`streaming_app.py`) et interface (`app.py`). Un test vérifie notamment la conversion de température et les variables calendaires.
+Le code est modulaire : chargement (`data_loader.py`), nettoyage (`preprocessing.py`), variables (`features.py`), exploration (`eda.py`), entraînement (`train_regression.py`, `train_classification.py`), simulation (`simulate_stream.py`), streaming (`streaming_app.py`) et interface (`app.py`). Deux tests vérifient la conversion de température, les variables calendaires et l’écriture/relecture d’une couche Medallion.
 
 Prérequis : Python 3.11, Java 11 recommandé et les dépendances de `requirements.txt`. Les binaires Hadoop Windows sont inclus dans `tools/hadoop/`.
 
@@ -189,7 +201,7 @@ Les suites possibles sont : connecter le pipeline à Kafka ou à une API routiè
 
 Ce projet montre qu’une chaîne Big Data PySpark peut traiter, entraîner et servir des prédictions de trafic de manière reproductible. La séparation chronologique, l’exclusion de la cible des variables de classification et la distinction entre modèles batch et streaming rendent l’évaluation plus crédible.
 
-La forêt aléatoire est le meilleur modèle dans les expériences réalisées. Les variables historiques améliorent fortement la précision : le RMSE passe de 527,40 à 282,51 véhicules/heure. La variante sans lags reste néanmoins appropriée au traitement en flux et la classification fournit un niveau de congestion directement interprétable.
+La forêt aléatoire est le meilleur modèle dans les expériences réalisées. Les variables historiques améliorent fortement la précision : le RMSE passe de 527,86 à 282,51 véhicules/heure. La variante sans lags reste néanmoins appropriée au traitement en flux et la classification fournit un niveau de congestion directement interprétable.
 
 ## Références
 

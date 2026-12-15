@@ -34,7 +34,7 @@
 25. **Pourquoi un modèle sans lags ?** Garantir des prédictions disponibles dès l'arrivée d'une observation streaming.
 26. **Quel est le meilleur modèle batch ?** Random Forest avec lags.
 27. **Résultat du batch avec lags ?** RMSE 282.51, MAE 179.27, R² 0.9794.
-28. **Résultat sans lags ?** RMSE 527.40, MAE 297.20, R² 0.9281.
+28. **Résultat sans lags ?** RMSE 527.86, MAE 295.39, R² 0.9280.
 29. **Apport des lags ?** Ils améliorent nettement le RMSE sur cette série.
 30. **Pourquoi les données ne sont pas mélangées ?** La validation aléatoire trahirait l'ordre temporel et provoquerait une fuite.
 
@@ -44,10 +44,17 @@
 33. **Seuils retenus ?** 1150, 3303 et 4906 véhicules.
 34. **Pourquoi exclure `traffic_volume` des features ?** Il sert seulement à construire le label.
 35. **Modèles testés ?** Régression logistique multiclasse et Random Forest.
-36. **Résultat test ?** Accuracy 85.86 % et F1 85.89 %.
+36. **Résultat test ?** Accuracy 85.76 % et F1 85.81 %.
 37. **Classe la plus fiable ?** Faible, avec F1 94.55 %.
 
 ## Structured Streaming
 38. **Différence entre event time et processing time ?** Event time vient de l'observation; processing time vient du traitement du lot.
 39. **À quoi sert avecWatermark ?** Retarder et borner l'attente des événements tardifs.
 40. **Résultat du streaming ?** 41 fichiers simulés ont été traités avec le modèle sans lags et les sorties JSON ont été produites.
+
+## Architecture Medallion et Spark UI
+41. **Qu'est-ce que l'architecture Medallion ?** Une organisation des données en trois couches : Bronze (brut), Silver (nettoyé), Gold (prêt pour l'analyse et le ML).
+42. **Comment est-elle appliquée ici ?** `write_layer` dans `src/run_pipeline.py` écrit chaque couche en Parquet dans `data/processed/bronze`, `silver` et `gold`, puis l'étape suivante la relit depuis le disque.
+43. **Pourquoi Parquet ?** Format colonnaire compressé, qui conserve le schéma et que Spark lit plus vite qu'un CSV.
+44. **Que contient la couche Gold ?** `traffic_features` (calendrier) et `traffic_features_lags` (calendrier + retards 1 h, 24 h, 168 h), qui alimentent directement les modèles.
+45. **Comment voir l'exécution Spark ?** Dans la Spark UI, sur `http://localhost:4040`, pendant qu'une session tourne : jobs, stages, plans SQL et données en cache.

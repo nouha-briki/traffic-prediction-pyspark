@@ -16,6 +16,8 @@ $env:PYSPARK_DRIVER_PYTHON = $env:PYSPARK_PYTHON
 & .\.venv311\Scripts\python.exe -m src.run_pipeline
 ```
 
+Couches Medallion produites dans `data/processed/bronze`, `silver` et `gold`. Spark UI pendant l'exécution : http://localhost:4040
+
 ## Streaming
 ```powershell
 & .\.venv311\Scripts\python.exe -m src.streaming_app --once
