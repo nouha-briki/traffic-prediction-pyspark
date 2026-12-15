@@ -141,6 +141,6 @@ python -m pytest -q                         # tests
 | Streaming | volume réel vs prédit, répartition des classes |
 | Exploration | figures d'analyse (heure, jour, mois, météo, corrélations) |
 
-## Auteur
+## Auteurs
 
-Nouha Briki Nouha Benkhlil
+Nouha Briki et Nouha Benkhelil

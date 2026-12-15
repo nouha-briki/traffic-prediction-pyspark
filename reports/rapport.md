@@ -1,7 +1,7 @@
 # Projet Big Data — Prédiction du trafic urbain avec PySpark
 
 **Jeu de données :** Metro Interstate Traffic Volume (UCI, ID 492)  
-**Réalisé par :** Nouha Briki (compléter les autres membres du groupe si nécessaire)  
+**Réalisé par :** Nouha Briki et Nouha Benkhelil  
 **Date de remise :** 16 décembre 2026
 
 ## Résumé
