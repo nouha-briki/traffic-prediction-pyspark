@@ -205,6 +205,23 @@ with tab_results:
             section("Par niveau")
             st.dataframe(per.style.format({c: "{:.0%}" for c in per.columns[1:]}), width="stretch", hide_index=True)
 
+    reg_lags = load_json("regression_with_lags.json")
+    regs = [(n, r) for n, r in [("Avec historique (lags)", reg_lags), ("Sans historique (temps réel)", reg_stream)] if r]
+    if regs:
+        section("📈 Volume de trafic : R², RMSE, MAE")
+        st.dataframe(pd.DataFrame([{"Variante": n, "Modèle": r["best_model"], "R²": r["test"]["r2"],
+                                    "RMSE (véh/h)": r["test"]["rmse"], "MAE (véh/h)": r["test"]["mae"]}
+                                   for n, r in regs])
+                     .style.format({"R²": "{:.3f}", "RMSE (véh/h)": "{:.0f}", "MAE (véh/h)": "{:.0f}"}),
+                     width="stretch", hide_index=True)
+        st.caption("R² : part des variations expliquée (1 = parfait) · RMSE : erreur qui pénalise les grosses erreurs · "
+                   "MAE : erreur moyenne en véhicules/heure")
+    if cls_res:
+        section("🚦 Niveau de congestion : Accuracy, F1-score")
+        a, b = st.columns(2)
+        card(a, "Accuracy", f"{cls_res['test']['accuracy']:.1%}", "part des niveaux correctement prédits")
+        card(b, "F1-score", f"{cls_res['test']['f1']:.1%}", "équilibre précision / rappel sur les 4 niveaux")
+
 # ---------- Streaming ----------
 with tab_stream:
     files = sorted((RESULTS_DIR / "stream_predictions").glob("part-*.json"))
