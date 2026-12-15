@@ -46,7 +46,7 @@ def build_spark(app_name: str = "traffic-pyspark") -> SparkSession:
             .config("spark.sql.shuffle.partitions", "8")
             .config("spark.hadoop.hadoop.native.lib", "false")
             .config("spark.hadoop.io.native.lib.available", "false")
-            .config("spark.ui.enabled", "false").getOrCreate())
+            .config("spark.ui.enabled", "true").config("spark.ui.port", "4040").getOrCreate())
 
 def load_traffic_data(spark: SparkSession, path: Path = DATA_RAW) -> DataFrame:
     """Lit le CSV UCI au moyen d'un schéma explicite puis convertit l'horodatage."""

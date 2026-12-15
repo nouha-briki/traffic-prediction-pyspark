@@ -2,7 +2,7 @@
 import argparse
 import json
 import logging
-from .config import RESULTS_DIR, TEST_FRACTION, ensure_directories
+from .config import BRONZE_DIR, GOLD_DIR, RESULTS_DIR, SILVER_DIR, TEST_FRACTION, ensure_directories
 from .data_loader import build_spark, load_traffic_data
 from .eda import run_eda
 from .features import add_calendar_features, add_lag_features
@@ -11,18 +11,23 @@ from .simulate_stream import prepare_stream_files
 from .train_classification import train_classifiers
 from .train_regression import chronological_split, train_regressors
 
+def write_layer(spark, data, path):
+    """Écrit une couche Medallion en Parquet et la relit : l'étape suivante part du disque."""
+    data.write.mode("overwrite").parquet(str(path))
+    return spark.read.parquet(str(path))
+
 def main(skip_eda: bool = False) -> None:
     """Exécute intégralement la chaîne batch, sans lancer le streaming bloquant."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
     ensure_directories()
     spark = build_spark("traffic-batch-pipeline")
     try:
-        raw = load_traffic_data(spark)
-        cleaned = clean_traffic_data(raw).cache()
-        calendar = add_calendar_features(cleaned).cache()
+        bronze = write_layer(spark, load_traffic_data(spark), BRONZE_DIR / "traffic")
+        cleaned = write_layer(spark, clean_traffic_data(bronze), SILVER_DIR / "traffic").cache()
+        calendar = write_layer(spark, add_calendar_features(cleaned), GOLD_DIR / "traffic_features").cache()
         if not skip_eda:
             run_eda(cleaned)
-        with_lags = add_lag_features(calendar).cache()
+        with_lags = write_layer(spark, add_lag_features(calendar), GOLD_DIR / "traffic_features_lags").cache()
         regression_lags = train_regressors(with_lags, include_lags=True, test_fraction=TEST_FRACTION)
         regression_stream = train_regressors(calendar, include_lags=False, test_fraction=TEST_FRACTION)
         classification = train_classifiers(calendar, test_fraction=TEST_FRACTION)

@@ -4,6 +4,10 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_RAW = PROJECT_ROOT / "data" / "raw" / "Metro_Interstate_Traffic_Volume.csv.gz"
 DATA_PROCESSED = PROJECT_ROOT / "data" / "processed"
+# Architecture Medallion : brut -> nettoyé -> prêt pour le ML (Parquet)
+BRONZE_DIR = DATA_PROCESSED / "bronze"
+SILVER_DIR = DATA_PROCESSED / "silver"
+GOLD_DIR = DATA_PROCESSED / "gold"
 STREAM_INPUT = PROJECT_ROOT / "data" / "stream_input"
 MODELS_DIR = PROJECT_ROOT / "models"
 REPORTS_DIR = PROJECT_ROOT / "reports"

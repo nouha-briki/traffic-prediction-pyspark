@@ -34,6 +34,28 @@ flowchart LR
     J --> K
 ```
 
+## Architecture Medallion (Bronze → Silver → Gold)
+
+Chaque couche est écrite en **Parquet** dans `data/processed/`, puis relue par l'étape suivante (`write_layer` dans `src/run_pipeline.py`).
+
+```mermaid
+flowchart LR
+    R[(CSV brut UCI)] --> B[🥉 Bronze<br/>bronze/traffic<br/>données brutes typées]
+    B --> S[🥈 Silver<br/>silver/traffic<br/>nettoyées, sans doublons ni NA]
+    S --> G1[🥇 Gold<br/>gold/traffic_features<br/>features calendrier]
+    G1 --> G2[🥇 Gold<br/>gold/traffic_features_lags<br/>+ lags 1h / 24h / 168h]
+    G1 --> M[Modèles MLlib]
+    G2 --> M
+    S --> E[EDA]
+```
+
+| Couche | Dossier | Contenu | Utilisée par |
+|---|---|---|---|
+| Bronze | `data/processed/bronze/traffic` | CSV chargé avec schéma explicite, sans modification | Silver |
+| Silver | `data/processed/silver/traffic` | Données nettoyées (`src/preprocessing.py`) | EDA, Gold |
+| Gold | `data/processed/gold/traffic_features` | + features calendrier | Régression sans lags, classification, flux simulé |
+| Gold | `data/processed/gold/traffic_features_lags` | + lags et moyenne glissante | Régression avec lags |
+
 ## Pipeline batch (Spark)
 
 ```mermaid
@@ -88,8 +110,8 @@ sequenceDiagram
 | Tâche | Meilleur modèle | Métriques (test) |
 |---|---|---|
 | Régression avec lags | Random Forest | RMSE **282.51**, MAE 179.27, R² **0.9794** |
-| Régression sans lags | Random Forest | RMSE 527.40, MAE 297.20, R² **0.9281** |
-| Classification | Random Forest | Accuracy **85.86 %**, F1 85.89 % |
+| Régression sans lags | Random Forest | RMSE 527.86, MAE 295.39, R² **0.9280** |
+| Classification | Random Forest | Accuracy **85.76 %**, F1 85.81 % |
 
 Le streaming a été validé sur **41 fichiers**.
 
@@ -97,6 +119,9 @@ Le streaming a été validé sur **41 fichiers**.
 
 ```
 ├── app.py                  # interface Streamlit
+├── data/
+│   ├── raw/                # CSV d'origine
+│   └── processed/          # couches Medallion bronze / silver / gold (Parquet)
 ├── src/
 │   ├── config.py           # chemins et paramètres
 │   ├── data_loader.py      # SparkSession + schéma
@@ -131,6 +156,8 @@ Java 11 est recommandé. Les binaires Hadoop pour Windows sont fournis dans `too
 .\.venv311\Scripts\streamlit run app.py     # interface
 python -m pytest -q                         # tests
 ```
+
+**Spark UI** : pendant qu'une session Spark tourne (pipeline ou bouton « Voir le trafic prévu » de l'interface), ouvrir **http://localhost:4040** pour voir les jobs, stages, plans SQL et données en cache.
 
 ## Interface
 

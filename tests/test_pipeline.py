@@ -29,3 +29,15 @@ def test_clean_and_calendar_features():
         assert row["is_holiday"] == 0
     finally:
         spark.stop()
+
+
+def test_write_layer_roundtrip(tmp_path):
+    from src.run_pipeline import write_layer
+    spark = build_spark("traffic-tests-medallion")
+    try:
+        data = spark.createDataFrame([Row(traffic_volume=5000, hour=8)])
+        layer = write_layer(spark, data, tmp_path / "silver" / "traffic")
+        assert (tmp_path / "silver" / "traffic").exists()
+        assert layer.collect() == data.collect()
+    finally:
+        spark.stop()
